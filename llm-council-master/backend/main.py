@@ -1,50 +1,88 @@
 """FastAPI backend for LLM Council."""
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+
+import asyncio
+import json
+import logging
 import os
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any, Dict, List
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
-from typing import List, Dict, Any
-import uuid
-import json
-import asyncio
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from . import storage
-from .council import run_full_council, generate_conversation_title, stage1_collect_responses, stage2_collect_rankings, stage3_synthesize_final, calculate_aggregate_rankings
+from .orchestrator import (
+    CouncilError,
+    calculate_aggregate_rankings,
+    generate_conversation_title,
+    run_full_council,
+    stage1_collect_responses,
+    stage2_collect_rankings,
+    stage3_synthesize_final,
+)
+from .providers import bootstrap as bootstrap_providers
+from .providers import registry as provider_registry
 
-app = FastAPI(title="LLM Council API")
-# React build klasörünün yolu
-frontend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../frontend/dist"))
-
-# 1. Önce API endpointlerini tanımla (Mevcut kodların burada kalacak)
-# ... senin mevcut api kodların ...
-
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 
-# Enable CORS for local development
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application startup/shutdown hooks."""
+    bootstrap_providers()
+    logger.info(
+        "Provider registry ready (%d providers: %s)",
+        sum(1 for _ in provider_registry.names()),
+        ", ".join(sorted(provider_registry.names())),
+    )
+    yield
+
+
+app = FastAPI(title="LLM Council API", lifespan=lifespan)
+
+frontend_path = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "../frontend/dist")
+)
+
+cors_origins_env = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://localhost:3000",
+)
+cors_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
+# ----- Request/Response models -----
+
+
 class CreateConversationRequest(BaseModel):
-    """Request to create a new conversation."""
     pass
 
 
 class SendMessageRequest(BaseModel):
-    """Request to send a message in a conversation."""
-    content: str
+    content: str = Field(..., min_length=1, max_length=5000)
+
+
+class RenameConversationRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
 
 
 class ConversationMetadata(BaseModel):
-    """Conversation metadata for list view."""
     id: str
     created_at: str
     title: str
@@ -52,146 +90,163 @@ class ConversationMetadata(BaseModel):
 
 
 class Conversation(BaseModel):
-    """Full conversation with all messages."""
     id: str
     created_at: str
     title: str
     messages: List[Dict[str, Any]]
 
 
-# @app.get("/")
-# async def root():
-#     """Health check endpoint."""
-#     return {"status": "ok", "service": "LLM Council API"}
+# ----- Endpoints -----
+
+
+@app.get("/api/health")
+async def health():
+    """Lightweight liveness check."""
+    return {"status": "ok", "service": "llm-council"}
 
 
 @app.get("/api/conversations", response_model=List[ConversationMetadata])
 async def list_conversations():
-    """List all conversations (metadata only)."""
     return storage.list_conversations()
 
 
 @app.post("/api/conversations", response_model=Conversation)
-async def create_conversation(request: CreateConversationRequest):
-    """Create a new conversation."""
+async def create_conversation(_: CreateConversationRequest):
     conversation_id = str(uuid.uuid4())
-    conversation = storage.create_conversation(conversation_id)
-    return conversation
+    return storage.create_conversation(conversation_id)
 
 
 @app.get("/api/conversations/{conversation_id}", response_model=Conversation)
 async def get_conversation(conversation_id: str):
-    """Get a specific conversation with all its messages."""
     conversation = storage.get_conversation(conversation_id)
     if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Konuşma bulunamadı")
     return conversation
+
+
+@app.delete("/api/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: str):
+    removed = storage.delete_conversation(conversation_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Konuşma bulunamadı")
+    return {"deleted": conversation_id}
+
+
+@app.patch("/api/conversations/{conversation_id}/title")
+async def rename_conversation(conversation_id: str, request: RenameConversationRequest):
+    if storage.get_conversation(conversation_id) is None:
+        raise HTTPException(status_code=404, detail="Konuşma bulunamadı")
+    storage.update_conversation_title(conversation_id, request.title.strip())
+    return {"id": conversation_id, "title": request.title.strip()}
 
 
 @app.post("/api/conversations/{conversation_id}/message")
 async def send_message(conversation_id: str, request: SendMessageRequest):
-    """
-    Send a message and run the 3-stage council process.
-    Returns the complete response with all stages.
-    """
-    # Check if conversation exists
+    """Run the full 3-stage council and return the complete response."""
     conversation = storage.get_conversation(conversation_id)
     if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Konuşma bulunamadı")
 
-    # Check if this is the first message
     is_first_message = len(conversation["messages"]) == 0
-
-    # Add user message
     storage.add_user_message(conversation_id, request.content)
 
-    # If this is the first message, generate a title
     if is_first_message:
         title = await generate_conversation_title(request.content)
         storage.update_conversation_title(conversation_id, title)
 
-    # Run the 3-stage council process
-    stage1_results, stage2_results, stage3_result, metadata = await run_full_council(
-        request.content
-    )
+    try:
+        stage1_results, stage2_results, stage3_result, metadata = await run_full_council(
+            request.content
+        )
+    except CouncilError as exc:
+        logger.error("Council failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
 
-    # Add assistant message with all stages
     storage.add_assistant_message(
         conversation_id,
         stage1_results,
         stage2_results,
-        stage3_result
+        stage3_result,
+        metadata=metadata,
     )
 
-    # Return the complete response with metadata
     return {
         "stage1": stage1_results,
         "stage2": stage2_results,
         "stage3": stage3_result,
-        "metadata": metadata
+        "metadata": metadata,
     }
 
 
 @app.post("/api/conversations/{conversation_id}/message/stream")
 async def send_message_stream(conversation_id: str, request: SendMessageRequest):
-    """
-    Send a message and stream the 3-stage council process.
-    Returns Server-Sent Events as each stage completes.
-    """
-    # Check if conversation exists
+    """Stream the 3-stage council process as Server-Sent Events."""
     conversation = storage.get_conversation(conversation_id)
     if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Konuşma bulunamadı")
 
-    # Check if this is the first message
     is_first_message = len(conversation["messages"]) == 0
 
     async def event_generator():
         try:
-            # Add user message
             storage.add_user_message(conversation_id, request.content)
 
-            # Start title generation in parallel (don't await yet)
             title_task = None
             if is_first_message:
-                title_task = asyncio.create_task(generate_conversation_title(request.content))
+                title_task = asyncio.create_task(
+                    generate_conversation_title(request.content)
+                )
 
-            # Stage 1: Collect responses
             yield f"data: {json.dumps({'type': 'stage1_start'})}\n\n"
             stage1_results = await stage1_collect_responses(request.content)
+            if not stage1_results:
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Konsey üyelerinin hiçbiri yanıt veremedi. API anahtarlarını ve model erişimini kontrol edin.'})}\n\n"
+                return
             yield f"data: {json.dumps({'type': 'stage1_complete', 'data': stage1_results})}\n\n"
 
-            # Stage 2: Collect rankings
             yield f"data: {json.dumps({'type': 'stage2_start'})}\n\n"
-            stage2_results, label_to_model = await stage2_collect_rankings(request.content, stage1_results)
-            aggregate_rankings = calculate_aggregate_rankings(stage2_results, label_to_model)
-            yield f"data: {json.dumps({'type': 'stage2_complete', 'data': stage2_results, 'metadata': {'label_to_model': label_to_model, 'aggregate_rankings': aggregate_rankings}})}\n\n"
+            stage2_results, label_to_model = await stage2_collect_rankings(
+                request.content, stage1_results
+            )
+            aggregate_rankings = calculate_aggregate_rankings(
+                stage2_results, label_to_model
+            )
+            metadata = {
+                "label_to_model": label_to_model,
+                "aggregate_rankings": aggregate_rankings,
+            }
+            yield f"data: {json.dumps({'type': 'stage2_complete', 'data': stage2_results, 'metadata': metadata})}\n\n"
 
-            # Stage 3: Synthesize final answer
             yield f"data: {json.dumps({'type': 'stage3_start'})}\n\n"
-            stage3_result = await stage3_synthesize_final(request.content, stage1_results, stage2_results)
+            stage3_result = await stage3_synthesize_final(
+                request.content, stage1_results, stage2_results
+            )
             yield f"data: {json.dumps({'type': 'stage3_complete', 'data': stage3_result})}\n\n"
 
-            # Wait for title generation if it was started
             if title_task:
                 title = await title_task
                 storage.update_conversation_title(conversation_id, title)
                 yield f"data: {json.dumps({'type': 'title_complete', 'data': {'title': title}})}\n\n"
 
-            # Save complete assistant message
             storage.add_assistant_message(
                 conversation_id,
                 stage1_results,
                 stage2_results,
-                stage3_result
+                stage3_result,
+                metadata=metadata,
             )
 
-            # Send completion event
             yield f"data: {json.dumps({'type': 'complete'})}\n\n"
 
-        except Exception as e:
-            # Send error event
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+        except asyncio.CancelledError:
+            logger.info("Stream cancelled by client for conversation %s", conversation_id)
+            raise
+        except CouncilError as exc:
+            logger.error("Council error in stream: %s", exc)
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Unexpected error in stream for %s", conversation_id)
+            yield f"data: {json.dumps({'type': 'error', 'message': f'Beklenmeyen hata: {exc}'})}\n\n"
 
     return StreamingResponse(
         event_generator(),
@@ -199,27 +254,42 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-        }
+            "X-Accel-Buffering": "no",
+        },
     )
-# 2. En alta (if __name__ == "__main__": den ÖNCE) şunları ekle:
 
-# Frontend statik dosyalarını bağla (JS, CSS vs için)
+
+# ----- Static frontend serving -----
+
 if os.path.exists(frontend_path):
-    app.mount("/assets", StaticFiles(directory=os.path.join(frontend_path, "assets")), name="assets")
+    assets_dir = os.path.join(frontend_path, "assets")
+    if os.path.isdir(assets_dir):
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
-    # Diğer tüm istekleri index.html'e yönlendir (React Router için gerekli)
     @app.get("/{full_path:path}")
     async def serve_react_app(full_path: str):
-        # Eğer istenen dosya API değilse ve dosya olarak varsa onu ver
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found")
+
         file_path = os.path.join(frontend_path, full_path)
         if os.path.exists(file_path) and os.path.isfile(file_path):
             return FileResponse(file_path)
 
-        # Yoksa index.html döndür (SPA mantığı)
-        return FileResponse(os.path.join(frontend_path, "index.html"))
+        index_path = os.path.join(frontend_path, "index.html")
+        if os.path.exists(index_path):
+            return FileResponse(index_path)
+
+        raise HTTPException(status_code=404, detail="Frontend build not found")
 else:
-    print("UYARI: Frontend build klasörü bulunamadı! Lütfen 'npm run build' çalıştırın.")
+    logger.warning(
+        "Frontend build directory not found at %s. Run 'npm run build' in /frontend or use the dev server.",
+        frontend_path,
+    )
+
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+
+    host = os.getenv("HOST", "0.0.0.0")
+    port = int(os.getenv("PORT", "8001"))
+    uvicorn.run(app, host=host, port=port)

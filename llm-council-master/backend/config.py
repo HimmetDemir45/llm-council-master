@@ -24,7 +24,7 @@ COUNCIL_MODELS = [
     # qwen/qwen3-32b
 ]
 
-# Başkan Modeli (Hata almamak için Groq üzerinden en güçlü modeli seçelim)
+# Başkan Modeli
 CHAIRMAN_MODEL = "google/gemini-2.5-flash"
 
 # OpenRouter API (Eğer OpenRouter modelleri de eklenecekse kullanılır)

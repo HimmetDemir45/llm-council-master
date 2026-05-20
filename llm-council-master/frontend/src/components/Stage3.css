@@ -1,25 +1,25 @@
 .stage3 {
-  background: #f0fff0;
-  border-color: #c8e6c8;
+  background: var(--accent-green-bg);
+  border-color: var(--accent-green-border);
 }
 
 .final-response {
-  background: #ffffff;
+  background: var(--bg-surface);
   padding: 20px;
   border-radius: 6px;
-  border: 1px solid #c8e6c8;
+  border: 1px solid var(--accent-green-border);
 }
 
 .chairman-label {
-  color: #2d8a2d;
+  color: var(--accent-green-text);
   font-size: 12px;
-  font-family: monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   margin-bottom: 12px;
   font-weight: 600;
 }
 
 .final-text {
-  color: #333;
+  color: var(--text-primary);
   line-height: 1.7;
   font-size: 15px;
 }
