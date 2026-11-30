@@ -15,13 +15,9 @@ from . import storage
 from .council import run_full_council, generate_conversation_title, stage1_collect_responses, stage2_collect_rankings, stage3_synthesize_final, calculate_aggregate_rankings
 
 app = FastAPI(title="LLM Council API")
-# React build klasörünün yolu
+
+# React build klasörü (npm run build çıktısı). Varsa API ile aynı porttan servis edilir.
 frontend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../frontend/dist"))
-
-# 1. Önce API endpointlerini tanımla (Mevcut kodların burada kalacak)
-# ... senin mevcut api kodların ...
-
-
 
 # Enable CORS for local development
 app.add_middleware(
@@ -59,10 +55,10 @@ class Conversation(BaseModel):
     messages: List[Dict[str, Any]]
 
 
-# @app.get("/")
-# async def root():
-#     """Health check endpoint."""
-#     return {"status": "ok", "service": "LLM Council API"}
+@app.get("/api/health")
+async def health():
+    """Health check endpoint."""
+    return {"status": "ok", "service": "LLM Council API"}
 
 
 @app.get("/api/conversations", response_model=List[ConversationMetadata])
@@ -201,9 +197,8 @@ async def send_message_stream(conversation_id: str, request: SendMessageRequest)
             "Connection": "keep-alive",
         }
     )
-# 2. En alta (if __name__ == "__main__": den ÖNCE) şunları ekle:
 
-# Frontend statik dosyalarını bağla (JS, CSS vs için)
+# Frontend statik dosyaları (JS, CSS) ve SPA yönlendirmesi — API route'larından SONRA tanımlanmalı
 if os.path.exists(frontend_path):
     app.mount("/assets", StaticFiles(directory=os.path.join(frontend_path, "assets")), name="assets")
 

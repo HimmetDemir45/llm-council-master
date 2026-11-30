@@ -2,7 +2,8 @@
  * API client for the LLM Council backend.
  */
 
-const API_BASE = '';
+// Geliştirmede (npm run dev) backend ayrı portta; build alınınca aynı origin'den servis edilir
+const API_BASE = import.meta.env.DEV ? 'http://localhost:8001' : '';
 
 export const api = {
   /**
