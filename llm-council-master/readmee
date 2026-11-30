@@ -1,5 +1,0 @@
-http://localhost:8001/
-
-python -m backend.main
-
-ngrok http 8001

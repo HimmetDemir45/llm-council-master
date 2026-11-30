@@ -1,0 +1,25 @@
+.stage3 {
+  background: var(--accent-green-bg);
+  border-color: var(--accent-green-border);
+}
+
+.final-response {
+  background: var(--bg-surface);
+  padding: 20px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-green-border);
+}
+
+.chairman-label {
+  color: var(--accent-green-text);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+
+.final-text {
+  color: var(--text-primary);
+  line-height: 1.7;
+  font-size: 15px;
+}
