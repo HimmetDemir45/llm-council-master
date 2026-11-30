@@ -1,4 +1,10 @@
-# LLM Council
+# LLM Council — Hibrit (Yerel + Bulut) Sürüm
+
+![header](header.jpg)
+
+> Bu proje **Andrej Karpathy'nin [llm-council](https://github.com/karpathy/llm-council)** projesi temel alınarak
+> geliştirilmiştir. Üç aşamalı konsey fikri ve ilk backend/arayüz iskeleti orijinal projeye aittir.
+> Bu sürümde eklenenler **"Orijinalden farklar"** başlığında listelenmiştir.
 
 Birden fazla LLM'in (Groq Llama, Google Gemini, Ollama DeepSeek, vb.) bir kullanıcı sorusunu **3 aşamada** birlikte yanıtladığı bir konsey sistemi:
 
@@ -7,6 +13,16 @@ Birden fazla LLM'in (Groq Llama, Google Gemini, Ollama DeepSeek, vb.) bir kullan
 3. **Stage 3 — Başkan Sentezi:** Başkan modeli (Chairman) tüm yanıtlardan ve sıralamalardan tek bir nihai cevap oluşturur.
 
 **Stack:** FastAPI (Python 3.10+) + React 19 + Vite + JSON dosya tabanlı depolama. Server-Sent Events ile aşama-aşama streaming.
+
+## Orijinalden farklar
+
+| | Orijinal (karpathy/llm-council) | Bu sürüm |
+|---|---|---|
+| Sağlayıcılar | Sadece OpenRouter (ücretli öncü modeller) | **Ollama (yerel)**, **Groq**, **Google Gemini**, **OpenRouter** aynı konseyde |
+| Maliyet | Her istek ücretli | Yerel model + ücretsiz katmanlarla **sıfır maliyetle** çalışabilir |
+| Mimari | Tek dosyada OpenRouter istemcisi | `providers/` altında **registry + sağlayıcı adaptörleri**, `orchestrator.py` ile ayrılmış akış |
+| Dağıtım | Backend + Vite dev sunucusu (iki port) | React build'i FastAPI'den **tek porttan** servis edilir |
+| Arayüz | Temel sohbet | Karanlık mod, mobil uyum, markdown export, syntax highlighting, durdurma butonu, toast bildirimleri, konuşma arama/yeniden adlandırma |
 
 ---
 
@@ -40,8 +56,8 @@ Birden fazla LLM'in (Groq Llama, Google Gemini, Ollama DeepSeek, vb.) bir kullan
 ### 1. Repo'yu klonla
 
 ```bash
-git clone <repo-url>
-cd llm-council
+git clone https://github.com/HimmetDemir45/llm-council-master.git
+cd llm-council-master
 ```
 
 ### 2. Ortam değişkenlerini ayarla
@@ -109,7 +125,9 @@ cd frontend
 npm run dev
 ```
 
-Tarayıcıda http://localhost:5173 adresini aç.
+Tarayıcıda http://localhost:5173 adresini aç. (`/api` istekleri Vite proxy'si ile 8001'e yönlendirilir.)
+
+Ya da ikisini tek komutla başlat: `./start.sh`
 
 ### Üretim modu (tek port)
 
@@ -212,6 +230,6 @@ Her assistant mesajı şunları içerir:
 
 ---
 
-## Lisans
+## Atıf
 
-Kendi tercihinize göre düzenleyin.
+Orijinal proje: [karpathy/llm-council](https://github.com/karpathy/llm-council). Bu sürümdeki eklemeler Himmet Demir'e aittir.
